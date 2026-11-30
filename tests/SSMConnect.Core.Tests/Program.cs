@@ -97,9 +97,20 @@ try
         Assert(manager.IsOpen(tunnel) && queryCount == 8, "Listener recovery must clear uncertainty; query only once per pass");
         using var staleProcess = Process.GetCurrentProcess();
         Set("State", TunnelStates.Retrying);
+        Set("ReadyReported", false);
         type.GetMethod("OnLine", flags)!.Invoke(manager, new object[] { slot, staleProcess, "Waiting for connections...", false });
-        Assert(manager.StateOf(tunnel, out _) == TunnelStates.Retrying, "A retired subprocess callback must not restore Connected");
-        Console.WriteLine("PASS: transient Windows TCP-table failure, listener recovery, bounded polling and stale subprocess events");
+        Assert(!(bool)slotType.GetField("ReadyReported")!.GetValue(slot)! && manager.StateOf(tunnel, out _) == TunnelStates.Retrying, "A retired subprocess callback must not mark the session ready");
+
+        Set("Failures", 2);
+        Set("LastError", "");
+        type.GetMethod("OnLine", flags)!.Invoke(manager, new object[] { slot, worker, "Exiting session with sessionId: error-monitor-0123", false });
+        Assert(string.IsNullOrEmpty((string)slotType.GetField("LastError")!.GetValue(slot)!), "Benign session IDs containing 'error' must not set LastError");
+        type.GetMethod("OnLine", flags)!.Invoke(manager, new object[] { slot, worker, "Cannot perform start session: EOF", false });
+        var lastError = (string)slotType.GetField("LastError")!.GetValue(slot)!;
+        Assert(lastError == "Cannot perform start session: EOF" && TunnelRetryPolicy.IsTransient(lastError), "Stdout plugin startup failure must be retained as a transient retry reason");
+        type.GetMethod("Fail", flags)!.Invoke(manager, new object[] { slot, lastError });
+        Assert(manager.StateOf(tunnel, out _) == TunnelStates.Retrying, "EOF startup failure on stdout must retry under backoff instead of stopping");
+        Console.WriteLine("PASS: transient Windows TCP-table failure, listener recovery, bounded polling, stale subprocess events, and stdout EOF retry");
     }
     finally { if (!worker.HasExited) worker.Kill(entireProcessTree: true); worker.WaitForExit(); }
 }

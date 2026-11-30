@@ -500,7 +500,9 @@ public sealed class TunnelManager : IDisposable
                 Poke();
                 AppLog.Info($"[{slot.Tunnel.Name}] {line}");
             }
-            else if (isError || line.Contains("An error occurred", StringComparison.OrdinalIgnoreCase))
+            else if (isError ||
+                     line.Contains("An error occurred", StringComparison.OrdinalIgnoreCase) ||
+                     line.Contains("Cannot perform start session", StringComparison.OrdinalIgnoreCase))
             {
                 slot.LastError = AwsCli.FriendlyError(line, port);
                 AppLog.Warn($"[{slot.Tunnel.Name}] {line}");
