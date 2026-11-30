@@ -1,9 +1,9 @@
 //! The dashboard: header (account switcher, status pills, summary, organization chips), the action buttons and one card per server.
 
 use super::app::App;
-use super::common::{clear_box, in_background, pill, set_pill};
+use super::common::{clear_box, confirm, in_background, pill, set_pill};
 use crate::models::{AppConfig, State, TunnelConfig, TunnelStatus};
-use crate::{aws_cli, aws_profiles as ap, config_store, known_hosts, launchers, sso, ssh_config};
+use crate::{usage, aws_cli, aws_profiles as ap, config_store, known_hosts, launchers, login_check, sso, ssh_config};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
@@ -14,6 +14,8 @@ struct ServerRow {
     card: gtk::Box,
     line: gtk::Label,
     status: gtk::Label,
+    /// processor, memory, disk
+    bars: [gtk::Label; 3],
     buttons: Vec<(&'static str, gtk::Button)>,
     tunnel: TunnelConfig,
 }
@@ -40,6 +42,12 @@ pub struct Dashboard {
     clip_token: Cell<u32>,
     /// alias -> has its identity been confirmed (filled in the background)
     trusted: RefCell<BTreeMap<String, bool>>,
+    /// last readings of processor, memory and disk use (usage.json)
+    usage: RefCell<usage::UsageCache>,
+    usage_busy: Cell<bool>,
+    /// "all", "connected", "attention" or "prod"
+    filter: RefCell<String>,
+    search: RefCell<String>,
 }
 
 impl Dashboard {
@@ -115,6 +123,21 @@ impl Dashboard {
         let (p_conn, p_signin, p_tools) = (pill("Connections"), pill("AWS sign-in"), pill("AWS tools"));
         for p in [&p_conn, &p_signin, &p_tools] { pills.append(p); }
         main.append(&pills);
+        // show only some servers: by state, and by what is typed in the search box
+        let find = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let filter_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        filter_box.add_css_class("linked");
+        let mut first: Option<gtk::ToggleButton> = None;
+        let filter_buttons: Vec<(String, gtk::ToggleButton)> = [("all", "All"), ("connected", "Connected"), ("attention", "Needs attention"), ("prod", "PROD only")].iter().map(|(id, label)| {
+            let b = gtk::ToggleButton::builder().label(*label).active(*id == "all").build();
+            if let Some(f) = &first { b.set_group(Some(f)); } else { first = Some(b.clone()); }
+            filter_box.append(&b);
+            (id.to_string(), b)
+        }).collect();
+        find.append(&filter_box);
+        let search = gtk::SearchEntry::builder().placeholder_text("Search servers").hexpand(true).halign(gtk::Align::End).width_request(240).build();
+        find.append(&search);
+        main.append(&find);
         let summary = gtk::Label::builder().xalign(0.0).wrap(true).margin_top(4).build();
         summary.add_css_class("ssm-summary");
         main.append(&summary);
@@ -122,6 +145,18 @@ impl Dashboard {
         main.append(&chips);
         let groups = gtk::Box::new(gtk::Orientation::Vertical, 12);
         main.append(&groups);
+        // the colour key: what the card colours and the use labels mean
+        let legend = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        legend.add_css_class("legend");
+        legend.set_margin_top(8);
+        for (cls, text) in [("green", "Connected"), ("amber", "Connecting"), ("red", "Problem"), ("grey", "Stopped")] {
+            let l = gtk::Label::builder().use_markup(true).label(format!("<span foreground=\"{}\">\u{25CF}</span>  {text}", match cls { "green" => "#22aa50", "amber" => "#f0aa14", "red" => "#cd2832", _ => "#969696" })).build();
+            legend.append(&l);
+        }
+        let l = gtk::Label::new(Some("CPU, memory, disk:  under 60%  \u{00B7}  60 to 85%  \u{00B7}  over 85%"));
+        l.set_hexpand(true); l.set_halign(gtk::Align::End);
+        legend.append(&l);
+        main.append(&legend);
         view.set_content(Some(&stack));
 
         // the bottom bar: connection controls on the left, the main action on the right
@@ -132,7 +167,7 @@ impl Dashboard {
         win.set_content(Some(&toasts));
 
         let d = Rc::new(Dashboard { win: win.clone(), app: Rc::downgrade(app), cfg: RefCell::new(AppConfig::default()), rows: RefCell::new(vec![]), toasts, stack, switch_title, switch_avatar,
-            switch_pop, switch_box, banner: banner.clone(), banner_cb: RefCell::new(None), p_conn, p_signin, p_tools, summary, chips, groups, clip_token: Cell::new(0), trusted: RefCell::new(BTreeMap::new()) });
+            switch_pop, switch_box, banner: banner.clone(), banner_cb: RefCell::new(None), p_conn, p_signin, p_tools, summary, chips, groups, clip_token: Cell::new(0), trusted: RefCell::new(BTreeMap::new()), usage: RefCell::new(usage::load()), usage_busy: Cell::new(false), filter: RefCell::new("all".into()), search: RefCell::new(String::new()) });
 
         for (label, css, f) in [("Start", "go", Dashboard::start as fn(&Rc<Dashboard>)), ("Stop", "halt", Dashboard::stop), ("Restart", "plain", Dashboard::restart)] {
             let b = gtk::Button::builder().label(label).width_request(124).build();
@@ -160,8 +195,46 @@ impl Dashboard {
         glib::spawn_future_local(async move { while rx.recv().await.is_ok() { dd.refresh_status(); } });
         let dd = d.clone();
         glib::timeout_add_seconds_local(3, move || { dd.refresh_status(); glib::ControlFlow::Continue });
+        let dd = d.clone();
+        glib::timeout_add_seconds_local(300, move || { dd.refresh_usage(false); glib::ControlFlow::Continue });
+        let dd = d.clone();
+        glib::timeout_add_seconds_local_once(25, move || dd.refresh_usage(false));
+        for (id, b) in filter_buttons {
+            let dd = d.clone();
+            b.connect_toggled(move |b| if b.is_active() { *dd.filter.borrow_mut() = id.clone(); dd.apply_filter(); });
+        }
+        let dd = d.clone();
+        search.connect_search_changed(move |e| { *dd.search.borrow_mut() = e.text().trim().to_lowercase(); dd.apply_filter(); });
         d.reload();
         d
+    }
+
+    /// Shows only the servers that match the chosen filter and the search text; an account heading disappears when none of its servers do.
+    fn apply_filter(self: &Rc<Self>) {
+        let Some(app) = self.app() else { return };
+        let (filter, search) = (self.filter.borrow().clone(), self.search.borrow().clone());
+        let status = app.manager.snapshot();
+        let rows = self.rows.borrow();
+        let shown: Vec<bool> = rows.iter().map(|sr| {
+            let t = &sr.tunnel;
+            let state = status.iter().find(|s| s.instance_id == t.instance_id && s.local_port == t.local_port).map(|s| s.state);
+            let by_state = match filter.as_str() {
+                "connected" => state == Some(State::Connected),
+                "attention" => matches!(state, Some(State::Error | State::Retrying | State::Starting)),
+                "prod" => t.is_prod(),
+                _ => true,
+            };
+            let by_text = search.is_empty() || [&t.name, &t.instance_id, &t.environment, &t.os_name, &t.profile].iter().any(|f| f.to_lowercase().contains(&search));
+            if let Some(cell) = sr.card.parent() { cell.set_visible(by_state && by_text); }
+            by_state && by_text
+        }).collect();
+        // a group is judged from the results above, not from the widgets: a hidden group makes everything in it report "not visible"
+        let mut g = self.groups.first_child();
+        while let Some(group) = g {
+            g = group.next_sibling();
+            let any = rows.iter().zip(&shown).any(|(sr, show)| *show && sr.card.is_ancestor(&group));
+            group.set_visible(any || rows.is_empty());
+        }
     }
 
     /// Looks up (off the main thread) which Linux servers have a confirmed identity, and offers to review the ones that do not.
@@ -193,7 +266,7 @@ impl Dashboard {
         };
         sub("_File", &[("Preferences", "app.preferences"), ("Add to application menu", "app.create-launcher"), ("Hide window", "win.hide"), ("Quit and close all connections", "app.quit")]);
         sub("_AWS", &[("Add AWS account…", "app.add-account"), ("Manage accounts…", "app.manage-accounts"), ("Sign in again", "app.sign-in-again")]);
-        sub("_Servers", &[("Server identities…", "app.identities"), ("Scan for new or changed servers", "app.scan"), ("What changed since the last scan", "app.changes")]);
+        sub("_Servers", &[("Copy files between servers…", "app.file-transfer"), ("Server identities…", "app.identities"), ("Scan for new or changed servers", "app.scan"), ("Refresh usage", "app.refresh-usage"), ("What changed since the last scan", "app.changes")]);
         sub("_Help", &[("Check for updates", "app.check-updates"), ("Open log file", "app.open-log"), ("Clean up this user's settings…", "app.cleanup"), ("About SSMConnect", "app.about")]);
         bar
     }
@@ -339,7 +412,7 @@ impl Dashboard {
         card.set_size_request(300, -1);
         // top: operating-system badge, name, environment tag, second line
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        top.append(&super::common::os_avatar(t.is_rdp()));
+        top.append(&super::common::os_logo(&t.os_name, t.is_rdp()));
         let text = gtk::Box::new(gtk::Orientation::Vertical, 3);
         text.set_hexpand(true);
         let name_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -359,6 +432,16 @@ impl Dashboard {
         text.append(&line);
         top.append(&text);
         card.append(&top);
+        // use of processor, memory and disk (dashes until read)
+        let usage_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let bars = ["CPU", "Memory", "Disk"].map(|n| {
+            let l = gtk::Label::builder().label(format!("{n} -")).build();
+            l.add_css_class("ubar");
+            l.set_tooltip_text(Some("Reading... Needs permission to run commands through Session Manager."));
+            usage_row.append(&l);
+            l
+        });
+        card.append(&usage_row);
         // bottom: status pill on the left, the action buttons on the right
         let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let status = gtk::Label::builder().label("●  Stopped").valign(gtk::Align::Center).build();
@@ -381,8 +464,8 @@ impl Dashboard {
             action("Remote Desktop", Box::new(|d, t, _| if let Err(e) = launchers::open_rdp(t) { d.toast(&e); }));
             action("Get password", Box::new(|d, t, _| d.get_password(t)));
         } else {
-            action("Terminal", Box::new(|d, _, a| if let Err(e) = launchers::open_terminal(a) { d.toast(&e); }));
-            action("Files", Box::new(|d, t, a| d.open_files(t, a)));
+            action("Terminal", Box::new(|d, t, a| { let a = a.to_string(); d.checked(t, move |d| if let Err(e) = launchers::open_terminal(&a) { d.toast(&e); }); }));
+            action("Files", Box::new(|d, t, a| { let (t2, a) = (t.clone(), a.to_string()); d.checked(t, move |d| d.open_files(&t2, &a)); }));
         }
         // double-click anywhere else on the card does the main thing
         let first = buttons.first().map(|(_, b)| b.clone());
@@ -415,9 +498,10 @@ impl Dashboard {
         let t4 = t.clone();
         mk("settings", Box::new(move |d| if let Some(a) = d.app() { super::server_settings::show(&a, &d.win, &t4); }));
         let a3 = alias.to_string();
-        mk("sftp", Box::new(move |d| if let Err(e) = launchers::open_sftp_terminal(&a3) { d.toast(&e); }));
+        let t5 = t.clone();
+        mk("sftp", Box::new(move |d| { let a3 = a3.clone(); d.checked(&t5, move |d| if let Err(e) = launchers::open_sftp_terminal(&a3) { d.toast(&e); }); }));
         card.insert_action_group("row", Some(&group));
-        ServerRow { card, line, status, buttons, tunnel: t.clone() }
+        ServerRow { card, line, status, bars, buttons, tunnel: t.clone() }
     }
 
     // Unavailable buttons are dimmed, not disabled, so their hover note still shows and a click explains why.
@@ -431,6 +515,37 @@ impl Dashboard {
             }
         }
         f(self, t, alias);
+    }
+
+    /// Checks that the server accepts the login (right user, right key) before a tool opens, and repairs it when it can. If the server does not
+    /// answer, the person may still open the tool; if no key fits, they are asked for one.
+    fn checked(self: &Rc<Self>, t: &TunnelConfig, then: impl Fn(&Rc<Dashboard>) + Clone + 'static) {
+        self.toast("Checking the login...");
+        let (t2, d) = (t.clone(), self.clone());
+        in_background(move || login_check::ensure(&t2), {
+            let t = t.clone();
+            move |out| match out {
+                login_check::Outcome::Ready { user, .. } => { if user != t.user_name { d.reload(); } then(&d); }
+                login_check::Outcome::Down(why) => { let (d2, then) = (d.clone(), then.clone()); confirm(&d.win, "The server did not answer", &format!("{why}\n\nOpen the tool anyway?"), "Open anyway", false, move || then(&d2)); }
+                login_check::Outcome::NeedKey => {
+                    let (d2, t2, then) = (d.clone(), t.clone(), then.clone());
+                    confirm(&d.win, "Which key file is this?", &format!("None of the key files on this computer lets you in to {}. Pick the key file you use for it.", t.name), "Choose a key file", false, move || {
+                        let dlg = gtk::FileDialog::builder().title("Choose the key file for this server").build();
+                        let ssh = crate::paths::ssh_dir();
+                        if ssh.is_dir() { dlg.set_initial_folder(Some(&gio::File::for_path(ssh))); }
+                        let (d3, t3, then) = (d2.clone(), t2.clone(), then.clone());
+                        dlg.open(Some(&d2.win), None::<&gio::Cancellable>, move |res| if let Some(p) = res.ok().and_then(|f| f.path()) {
+                            login_check::save(&t3, &t3.user_name, Some(&p.to_string_lossy()));
+                            login_check::forget_refusals(&t3.instance_id);
+                            let mut fresh = t3.clone();
+                            fresh.key_file = Some(p.to_string_lossy().into_owned());
+                            d3.reload();
+                            d3.checked(&fresh, then);
+                        });
+                    });
+                }
+            }
+        });
     }
 
     /// The "Files" button: logs in over SFTP and opens the server's folders (a few seconds, so off the main thread), telling the person what happens.
@@ -450,6 +565,25 @@ impl Dashboard {
         });
     }
 
+    /// Reads processor, memory and disk use of the connected servers in the background. Automatic reads follow the Preferences; a manual one
+    /// (`force`) reads every connected server, production included.
+    pub fn refresh_usage(self: &Rc<Self>, force: bool) {
+        let Some(app) = self.app() else { return };
+        let cfg = self.cfg.borrow().clone();
+        if (!force && !cfg.read_usage) || self.usage_busy.get() { if force { self.toast("Already reading..."); } return; }
+        let connected: std::collections::HashSet<String> = app.manager.snapshot().iter().filter(|s| s.state == State::Connected).map(|s| s.instance_id.clone()).collect();
+        if connected.is_empty() { if force { self.toast("No server is connected yet."); } return; }
+        self.usage_busy.set(true);
+        if force { self.toast("Reading how busy the servers are..."); }
+        let (tunnels, d) = (cfg.tunnels.clone(), self.clone());
+        in_background(move || usage::refresh(&tunnels, &connected, &cfg, force), move |n| {
+            d.usage_busy.set(false);
+            *d.usage.borrow_mut() = usage::load();
+            d.refresh_status();
+            if force { d.toast(&if n > 0 { format!("Read {n} server(s).") } else { "Nothing could be read. Your AWS role may not be allowed to run commands through Session Manager.".to_string() }); }
+        });
+    }
+
     pub fn refresh_status(self: &Rc<Self>) {
         let Some(app) = self.app() else { return };
         let status = app.manager.snapshot();
@@ -457,10 +591,11 @@ impl Dashboard {
         let (mut up, mut n) = (0, 0);
         for sr in self.rows.borrow().iter() {
             let st = status.iter().find(|s| s.instance_id == sr.tunnel.instance_id && s.local_port == sr.tunnel.local_port);
-            update_row(sr, st, &tools);
+            update_row(sr, st, &tools, self.usage.borrow().servers.get(&sr.tunnel.instance_id));
             n += 1;
             up += usize::from(st.is_some_and(|s| s.state == State::Connected));
         }
+        self.apply_filter();
         let total_up = status.iter().filter(|s| s.state == State::Connected).count();
         let problems = status.iter().filter(|s| matches!(s.state, State::Error | State::Retrying)).count();
         let kind = if n == 0 { "" } else if up == n { "ok" } else if problems > 0 { "err" } else { "warn" };
@@ -537,7 +672,7 @@ fn initial(name: Option<&str>) -> String {
     name.and_then(|n| n.trim().chars().next()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "+".into())
 }
 
-fn update_row(sr: &ServerRow, st: Option<&TunnelStatus>, tools: &launchers::Tools) {
+fn update_row(sr: &ServerRow, st: Option<&TunnelStatus>, tools: &launchers::Tools, use_: Option<&usage::Usage>) {
     let t = &sr.tunnel;
     let state = st.map(|s| s.state).unwrap_or(State::Disabled);
     let up = state == State::Connected;
@@ -559,7 +694,18 @@ fn update_row(sr: &ServerRow, st: Option<&TunnelStatus>, tools: &launchers::Tool
     sr.line.remove_css_class("bad");
     match problem {
         Some(s) => { sr.line.set_text(&s.message); if state == State::Error { sr.line.add_css_class("bad"); } }
-        None => sr.line.set_text(&format!("{what}  -  local port {}", t.local_port)),
+        None => {
+            let size = use_.filter(|u| u.cpus > 0).map(|u| format!("  -  {} vCPU, {} memory, {} disk", u.cpus, usage::size_text(u.mem_total_mb), format!("{} GB", u.disk_total_gb))).unwrap_or_default();
+            sr.line.set_text(&format!("{what}{size}  -  port {}", t.local_port));
+        }
+    }
+    let readings = use_.map(|u| [("CPU", u.cpu_pct), ("Memory", u.mem_pct), ("Disk", u.disk_pct)]);
+    for (i, l) in sr.bars.iter().enumerate() {
+        for c in ["ok", "warn", "bad"] { l.remove_css_class(c); }
+        match readings {
+            Some(r) => { l.set_text(&format!("{} {}%", r[i].0, r[i].1)); l.add_css_class(usage::level(r[i].1)); l.set_tooltip_text(Some(&format!("{} in use, read {} minute(s) ago.", r[i].0, ((crate::util::now() - use_.map(|u| u.read_at).unwrap_or(0.0)) / 60.0).max(0.0) as u64))); }
+            None => { l.set_text(&format!("{} -", ["CPU", "Memory", "Disk"][i])); l.set_tooltip_text(Some("Not read yet. Reading needs a connected server and permission to run commands through Session Manager (Servers > Refresh usage).")); }
+        }
     }
     for (label, b) in &sr.buttons {
         let (ok, why) = if !up { (false, "Waiting for the connection to open (see the status line).".to_string()) } else { match *label {

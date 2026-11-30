@@ -5,6 +5,60 @@ Git tags and GitHub Releases are named `linux-vX.Y.Z` so they never clash with t
 While the major version is 0, the minor and patch numbers may change behaviour between releases.
 
 ## [Unreleased]
+
+## [2.0.9] - 2026-10-26
+### Fixed
+- **A new release took up to two days to show up in system updates.** dnf keeps its copy of a repository's index for 48 hours unless told otherwise. The repository file now asks for a check every 6 hours (`metadata_expire=6h`). Installed 2.0.8 or earlier? Update the file once with `sudo sed -i '/^repo_gpgcheck=0/a metadata_expire=6h' /etc/yum.repos.d/ssmconnect.repo`, or run `sudo dnf upgrade --refresh`; this version replaces it.
+### Changed
+- The release check in CI also requires an entry for the version in the wiki's Linux release notes.
+
+## [2.0.8] - 2026-10-25
+### Fixed
+- **The .rpm did not trust the release key when it installed (2.0.7 meant to).** The rpm database is locked while a package installs, so the import silently failed and the first update still asked "Importing OpenPGP key … Is this ok?". The import now runs just after the install, once the database is free.
+
+## [2.0.7] - 2026-10-25
+### Fixed
+- **Updates through the system did not list SSMConnect.** The repository file asked dnf to check the repository index too, which makes dnf ask whether to trust the key; graphical and background updaters cannot answer, so they left the repository out. The index is no longer checked (every package still is), and the .rpm now trusts the release key when it installs. If you installed 2.0.5 or earlier, set `repo_gpgcheck=0` in `/etc/yum.repos.d/ssmconnect.repo` once; later versions replace the file.
+
+## [2.0.6] - 2026-10-25
+### Fixed
+- **The server cards could disappear from the dashboard in 2.0.4 and 2.0.5.** The new filter code hid a group of cards and then asked the cards whether they were visible; GTK answers "no" for anything inside a hidden group, so the group stayed hidden and the dashboard showed the status pills but no servers. Which cards show is now worked out from the filter and the search text only. Found by looking at the running app; the automatic tests cannot see it. Update from 2.0.4 or 2.0.5.
+- The "Switch user" box of the copy-files window no longer cuts its hint off.
+
+## [2.0.5] - 2026-10-25
+Same program as 2.0.4, which was tagged but never released because its automatic tests failed on Ubuntu's CI machine.
+### Fixed
+- A test's stand-in `aws` used `echo` with `\n` inside JSON, which Ubuntu's `sh` (dash) turns into a real newline; it uses `printf` now. Tests were also run with dash as `/bin/sh` to check the rest.
+
+## [2.0.4] - 2026-10-25
+### Added
+- **Operating-system logos** on the server cards (Ubuntu, Debian, Red Hat, Amazon Linux, CentOS, Rocky, AlmaLinux, Fedora, SUSE, Alpine, Windows, generic Linux), chosen from the operating-system name AWS reports; built into the program (`data/os`).
+- **Filters and search** above the cards (Windows 2.0.0): *All*, *Connected*, *Needs attention*, *PROD only*, and a search box that matches name, instance id, environment, system and account. An account heading hides when none of its servers match.
+- **A colour key** under the cards: what green, amber, red and grey mean, and the 60% / 85% limits of the CPU, memory and disk labels.
+
+## [2.0.3] - 2026-10-25
+### Added
+- **Copy files between servers** (Windows 1.0.46 to 2.0.5): *Servers > Copy files between servers…* opens two panes, each one a server. Pick a server on each side (nothing connects until you pick), open folders, select files or folders and copy in either direction, with a progress bar, **Stop**, and a warning listing what would be replaced. The data goes as a `tar` stream from one server through this computer to the other in 128 KB blocks over the open connections (`ssh` with the saved key; nothing extra on the servers beyond `tar`, `find` and `du`), so the servers never need to reach each other. The login check runs first. One organization (company sign-in) is linked at a time, chosen at the top; only connected Linux servers are listed.
+- **Switch user**: act as another user on a server through `sudo -u`, staying signed in as the default user with the saved key, so no password sign-in has to be enabled. A sudo password, if needed, reaches sudo through a private helper in a mode-700 folder in `/tmp` on the server that is removed when you switch again or close the window.
+- **Root is never used**: a user named root is refused, and so is any login that turns out to have user id 0.
+- Engine in `src/transfer.rs` with tests that run the real copy through a stand-in `ssh`.
+
+## [2.0.2] - 2026-10-25
+### Added
+- **Processor, memory and disk use on every server card** (from Windows 2.0.0 to 2.0.5), as three small coloured labels: green under 60%, amber 60 to 85%, red above. The card's second line also shows the size (vCPUs, memory, disk). The numbers come from a short read-only command run on the server through Session Manager (`AWS-RunShellScript`, `AWS-RunPowerShellScript` on Windows); it needs permission to run SSM commands, and without it the labels stay as dashes (hover for the reason). Connected servers are read about every 5 minutes, production servers only when you choose *Servers > Refresh usage* (or switch it on in Preferences); an account whose role is refused is left alone for an hour. Readings are kept in `~/.local/state/ssmconnect/usage.json`.
+- Preferences: *Show how busy my servers are* and *...also on production servers*.
+
+## [2.0.1] - 2026-10-25
+### Added
+- **Login check** (from Windows 2.0.2 and 2.0.4). A green card only meant the secure tunnel was up; the login (user and key) was never checked, so a wrong one ended in a terminal window that closed with "Permission denied". Before Terminal, Files and *Open sftp in a terminal* open, SSMConnect now finds the key that belongs to the server (the saved file, else the key on this computer that matches the server's AWS key pair by fingerprint or name), tries the login users that fit (only the server's own operating-system user when it is known; otherwise `ec2-user`, `ubuntu`, `admin`, `centos`, `fedora`, `rocky`, `opc`), never asks for a password, and saves the user and key that work (the `ssh ssc-...` entries are rewritten). A combination the server refused is not tried twice. If no key fits you are asked to pick one; if the server does not answer, or its identity changed, you are told why and can open the tool anyway. A "Checking the login..." message shows meanwhile.
+
+## [2.0.0] - 2026-10-25
+The Linux edition moves to the 2.x line, catching up with the Windows app (2.0.7) one feature at a time.
+### Added
+- **Sign-in opens in your own browser as a new tab** (`aws sso login --no-browser`; the address is checked to be an AWS or your company's sign-in page first). If the AWS CLI gives no address within 10 seconds it opens the browser itself, as before. Sign-in steps are written to the log.
+### Changed
+- **Local AWS emulator settings can no longer hijack a sign-in.** `AWS_ENDPOINT_URL*`, endpoint addresses in the AWS files (`AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`), loose access keys and profile names in the environment, and an `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` that names a missing file or does not hold the account are ignored for the AWS CLI calls SSMConnect makes (floci, LocalStack...). The account's own files in `~/.aws` win.
+- A session that ends after 30 seconds or more is renewed quietly; shorter counts as a failed try (was 20 seconds), like the Windows app.
 ### Fixed
 - Publishing the Flatpak repository from a CI artifact: the empty folders an OSTree repository needs are restored, and the repository index and app-store data are signed when they are made (so `flatpak update` does not complain about missing signatures).
 
