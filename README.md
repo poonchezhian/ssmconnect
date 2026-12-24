@@ -8,7 +8,9 @@ SSMConnect is a small app for developers who just want to connect. A short wizar
 
 > **Status:** early release. Please test against a non-production server first.
 
-**In one minute:** install it, add your AWS account in the wizard (paste your company sign-in address and sign in once in the browser), tick your servers, and open PuTTY, WinSCP or Remote Desktop straight from a server card. Step by step: [Getting Started](https://github.com/poonchezhian/ssmconnect/wiki/Getting-Started).
+**Website & docs:** [poonchezhian.github.io](https://poonchezhian.github.io/) · [Documentation](https://poonchezhian.github.io/docs/) · [Blog](https://poonchezhian.github.io/blog/) · [Guides](https://poonchezhian.github.io/guides/)
+
+**In one minute:** install it, add your AWS account in the wizard (paste your company sign-in address and sign in once in the browser), tick your servers, and open PuTTY, WinSCP or Remote Desktop straight from a server card. Step by step: [Getting Started](https://poonchezhian.github.io/docs/getting-started/).
 
 ## Download
 
@@ -16,7 +18,7 @@ SSMConnect is a small app for developers who just want to connect. A short wizar
 
 **[SSMConnect for Linux (ssmconnect-linux-x86_64.bin)](https://github.com/poonchezhian/ssmconnect/releases/download/linux-latest/ssmconnect-linux-x86_64.bin)** (about 11 MB): one signed installer for 64-bit Linux desktops, always the newest version. Also as [`.rpm`](https://github.com/poonchezhian/ssmconnect/releases/download/linux-latest/ssmconnect-linux-x86_64.rpm) and [`.deb`](https://github.com/poonchezhian/ssmconnect/releases/download/linux-latest/ssmconnect-linux-amd64.deb). See [Linux edition](#linux-edition) below.
 
-All versions, release notes and checksums are on the [Releases page](https://github.com/poonchezhian/ssmconnect/releases). Windows versions are tagged `vX.Y.Z` (the release marked **Latest**); Linux versions are tagged `linux-vX.Y.Z` and titled **SSMConnect for Linux**. Installed copies check for updates by themselves ([Windows](https://github.com/poonchezhian/ssmconnect/wiki/Getting-Started#keeping-it-up-to-date), [Linux](https://github.com/poonchezhian/ssmconnect/wiki/Linux-Install-and-Update#update)).
+All versions, release notes and checksums are on the [Releases page](https://github.com/poonchezhian/ssmconnect/releases). Windows versions are tagged `vX.Y.Z` (the release marked **Latest**); Linux versions are tagged `linux-vX.Y.Z` and titled **SSMConnect for Linux**. Installed copies check for updates by themselves ([Windows](https://poonchezhian.github.io/docs/getting-started/), [Linux](https://poonchezhian.github.io/docs/linux-install-and-update/)).
 
 ## How it works
 
@@ -26,7 +28,7 @@ PuTTY / WinSCP / MobaXterm / ssh  ->  127.0.0.1:2201  ->  aws ssm start-session 
 
 The dashboard shows every server with a live status that turns **green** once its tunnel is really up. One tunnel per server runs **as you, not as an administrator**, and restarts by itself if it drops. Sessions are named `SSC - <server name>` (Windows) or `ssh ssc-<server name>` (Linux); your own sessions and `~/.ssh/config` entries are never touched.
 
-More in the wiki: [Getting Started](https://github.com/poonchezhian/ssmconnect/wiki/Getting-Started), [Dashboard Guide](https://github.com/poonchezhian/ssmconnect/wiki/Dashboard-Guide), [AWS accounts and organizations](https://github.com/poonchezhian/ssmconnect/wiki/AWS-Accounts-and-Organizations), [Server types and tags](https://github.com/poonchezhian/ssmconnect/wiki/Server-Types-and-Tags), [Copy Files Between Servers](https://github.com/poonchezhian/ssmconnect/wiki/File-Transfer).
+More in the docs: [Getting Started](https://poonchezhian.github.io/docs/getting-started/), [Dashboard Guide](https://poonchezhian.github.io/docs/dashboard-guide/), [AWS accounts and organizations](https://poonchezhian.github.io/docs/aws-accounts-and-organizations/), [Server types and tags](https://poonchezhian.github.io/docs/server-types-and-tags/), [Copy Files Between Servers](https://poonchezhian.github.io/docs/file-transfer/).
 
 ## Also included: copy files between servers
 
@@ -45,22 +47,22 @@ Server A  ->  SSM tunnel  ->  your PC  ->  SSM tunnel  ->  Server B
 - Works across VPCs, subnets and AWS accounts of one sign-in organization. No network path between the servers is needed.
 - Copies whole folders, warns before it replaces anything, and never works as root. Need another user? **Switch user** uses `sudo`.
 - Files stream through your PC's memory and are never saved to its disk.
-- Linux (SSH) servers only. For very large or scheduled transfers, use S3. Full guide: [Copy Files Between Servers](https://github.com/poonchezhian/ssmconnect/wiki/File-Transfer) or the [website guide](https://poonchezhian.github.io/file-transfer/).
+- Linux (SSH) servers only. For very large or scheduled transfers, use S3. Full guide: [Copy Files Between Servers](https://poonchezhian.github.io/docs/file-transfer/) or the [file transfer overview](https://poonchezhian.github.io/file-transfer/).
 
 ## Requirements
 
 - Windows 10 / Server 2016 or later (64-bit), or a Linux desktop that its vendor still supports (Fedora, RHEL family, openSUSE, Ubuntu, Debian, Mint; older releases use the Flatpak)
 - [AWS CLI v2](https://awscli.amazonaws.com/AWSCLIV2.msi) and the Session Manager plugin: both installers fetch them from Amazon (signature checked) if they are missing
 - An AWS sign-in (company sign-in or access keys; the wizard sets it up) and PuTTY, WinSCP and/or MobaXterm on Windows
-- On the AWS side, each server needs the SSM Agent and an instance role such as `AmazonSSMManagedInstanceCore`; your own role needs `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation` and `ssm:StartSession`. See [For IT Teams](https://github.com/poonchezhian/ssmconnect/wiki/For-IT-Teams).
+- On the AWS side, each server needs the SSM Agent and an instance role such as `AmazonSSMManagedInstanceCore`; your own role needs `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation` and `ssm:StartSession`. See [For IT Teams](https://poonchezhian.github.io/docs/for-it-teams/).
 
 ## Install (Windows)
 
-Run `SSMConnect-Setup-x64.exe`, accept the Apache 2.0 licence, and leave **Open the SSMConnect dashboard now** ticked: the setup wizard starts on first run. Details, updating and uninstalling: [Getting Started](https://github.com/poonchezhian/ssmconnect/wiki/Getting-Started). Unattended installs: [For IT Teams](https://github.com/poonchezhian/ssmconnect/wiki/For-IT-Teams#unattended-install-and-uninstall).
+Run `SSMConnect-Setup-x64.exe`, accept the Apache 2.0 licence, and leave **Open the SSMConnect dashboard now** ticked: the setup wizard starts on first run. Details, updating and uninstalling: [Getting Started](https://poonchezhian.github.io/docs/getting-started/). Unattended installs: [For IT Teams](https://poonchezhian.github.io/docs/for-it-teams/).
 
 ## Linux edition
 
-A native Linux app (GTK 4 + libadwaita, written in Rust; no Wine, Mono or Electron) that does the same job, with **Files** over SFTP and **Remote Desktop** for Windows servers. Install the `.rpm` (Fedora, RHEL family 10, openSUSE) or `.deb` (Ubuntu 24.04+, Debian 13, Mint 22), or run the `.bin`; RHEL family 8 and 9, Ubuntu 22.04, Debian 12 and Mint 21 use the Flatpak (`flatpak install --user https://poonchezhian.github.io/ssmconnect/ssmconnect.flatpakref`). The packages add a signed update repository, so new releases arrive with `dnf upgrade` / `apt upgrade` / `flatpak update`. [Which file for which system](https://github.com/poonchezhian/ssmconnect/wiki/Linux-Install-and-Update#which-file-is-for-my-system).
+A native Linux app (GTK 4 + libadwaita, written in Rust; no Wine, Mono or Electron) that does the same job, with **Files** over SFTP and **Remote Desktop** for Windows servers. Install the `.rpm` (Fedora, RHEL family 10, openSUSE) or `.deb` (Ubuntu 24.04+, Debian 13, Mint 22), or run the `.bin`; RHEL family 8 and 9, Ubuntu 22.04, Debian 12 and Mint 21 use the Flatpak (`flatpak install --user https://poonchezhian.github.io/ssmconnect/ssmconnect.flatpakref`). The packages add a signed update repository, so new releases arrive with `dnf upgrade` / `apt upgrade` / `flatpak update`. [Which file for which system](https://poonchezhian.github.io/docs/linux-install-and-update/).
 
 Every Linux release file has a detached OpenPGP signature (`.asc`) from the *SSMConnect Linux Releases* key, fingerprint
 
@@ -68,11 +70,11 @@ Every Linux release file has a detached OpenPGP signature (`.asc`) from the *SSM
 FF9F 45E6 4711 7103 89B3  F1FC 7483 B1F8 DBE4 A803      (key ID 7483B1F8DBE4A803, ed25519)
 ```
 
-The public key is [`linux/SIGNING-KEY.asc`](linux/SIGNING-KEY.asc); [how to check a download](https://github.com/poonchezhian/ssmconnect/wiki/Linux-Install-and-Update#check-the-signature-before-you-run-it). More: [Linux edition](https://github.com/poonchezhian/ssmconnect/wiki/Linux-Edition), [Install and update](https://github.com/poonchezhian/ssmconnect/wiki/Linux-Install-and-Update), [`linux/README.md`](linux/README.md), [`linux/CHANGELOG.md`](linux/CHANGELOG.md). The Linux code lives under `linux/`; everything else in this repository is the Windows app.
+The public key is [`linux/SIGNING-KEY.asc`](linux/SIGNING-KEY.asc); [how to check a download](https://poonchezhian.github.io/docs/linux-install-and-update/). More: [Linux edition](https://poonchezhian.github.io/docs/linux-edition/), [Install and update](https://poonchezhian.github.io/docs/linux-install-and-update/), [`linux/README.md`](linux/README.md), [`linux/CHANGELOG.md`](linux/CHANGELOG.md). The Linux code lives under `linux/`; everything else in this repository is the Windows app.
 
 ## Security and limitations
 
-Tunnels listen on `127.0.0.1` only, never take over a busy port, and nothing runs as administrator; no passwords or keys are stored. Windows executables are not code-signed yet, so SmartScreen may warn on first run. Details and the full list of limitations: [Security](https://github.com/poonchezhian/ssmconnect/wiki/Security), [FAQ](https://github.com/poonchezhian/ssmconnect/wiki/FAQ), [Troubleshooting](https://github.com/poonchezhian/ssmconnect/wiki/Troubleshooting).
+Tunnels listen on `127.0.0.1` only, never take over a busy port, and nothing runs as administrator; no passwords or keys are stored. Windows executables are not code-signed yet, so SmartScreen may warn on first run. Details and the full list of limitations: [Security](https://poonchezhian.github.io/docs/security/), [FAQ](https://poonchezhian.github.io/docs/faq/), [Troubleshooting](https://poonchezhian.github.io/docs/troubleshooting/).
 
 ## Build from source
 
